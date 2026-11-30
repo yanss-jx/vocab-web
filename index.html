@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>四级单词本</title>
+
+  <style>
+    body   { font-family: system-ui; max-width: 520px; margin: 0 auto; padding: 16px;
+             -webkit-text-size-adjust: 100%; }
+    h1     { font-size: 22px; margin: 0 0 14px; }
+
+    input, select { font-size: 16px; padding: 8px; border: 1px solid #ccc; border-radius: 6px;
+                    box-sizing: border-box; font-family: inherit; background: #fff; color: #111; }
+    input:focus, select:focus { outline: 2px solid #257de0; outline-offset: -1px; border-color: transparent; }
+
+    #en { width: 100%; margin-bottom: 8px; }
+
+    .pos-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; align-items: center; }
+    .pos-row .pos  { width: 108px; flex: none; }
+    .pos-row .zh   { flex: 1; min-width: 120px; }
+    .pos-row .pos-other { flex: 1 1 100%; }
+
+    button { font-size: 15px; padding: 8px 12px; border: 1px solid #ccc; background: #fff;
+             border-radius: 6px; cursor: pointer; font-family: inherit; }
+    button:active { background: #f0f0f0; }
+
+    .row-del { flex: none; padding: 6px 10px; color: #c0392b; }
+    .ghost   { border-style: dashed; color: #666; margin-top: 2px; }
+    .primary { background: #257de0; color: #fff; border-color: #257de0; width: 100%;
+               margin-top: 10px; font-size: 16px; padding: 12px; }
+    .danger  { color: #c0392b; border-color: #f0c4bf; padding: 4px 10px; font-size: 13px; }
+
+    .msg   { height: 20px; font-size: 14px; color: #1a7f37; margin: 6px 0 0; }
+    .ver   { font-size: 12px; color: #aaa; margin: -8px 0 12px; }
+
+    .backup { margin-top: 28px; border-top: 1px solid #eee; padding-top: 14px; }
+    .backup h2 { font-size: 14px; color: #666; margin: 0 0 8px; font-weight: 500; }
+    .backup textarea { width: 100%; height: 96px; font-size: 13px; padding: 8px;
+                       border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;
+                       font-family: monospace; }
+    .backup .btns { display: flex; gap: 6px; margin-top: 6px; }
+    .backup .btns button { flex: 1; font-size: 14px; }
+    .count { color: #888; font-size: 13px; margin: 14px 0 6px; }
+    ul { padding: 0; margin: 0; }
+    li { padding: 12px 0; border-bottom: 1px solid #eee; list-style: none; }
+    .word-line { display: flex; align-items: center; gap: 10px; }
+    .word { font-size: 17px; font-weight: 600; flex: 1; word-break: break-word; }
+    .pos-line { font-size: 15px; margin-top: 4px; color: #333; }
+    .pos-tag { display: inline-block; min-width: 44px; color: #257de0; font-size: 13px;
+               font-style: italic; margin-right: 6px; }
+    .empty { color: #aaa; font-size: 14px; padding: 24px 0; text-align: center; }
+  </style>
+</head>
+<body>
+
+  <h1>四级单词本</h1>
+  <p class="ver" id="ver"></p>
+
+  <input id="en" placeholder="英文单词，例如 book">
+
+  <div id="posRows"></div>
+
+  <button class="ghost" onclick="addPosRow()">＋ 再加一个词性</button>
+  <button class="primary" onclick="saveWord()">保存单词</button>
+
+  <p class="msg" id="msg"></p>
+
+  <p class="count" id="count"></p>
+  <ul id="list"></ul>
+
+  <div class="backup">
+    <h2>数据备份 / 搬家</h2>
+    <textarea id="dataBox" placeholder="点「导出」把单词变成一段文字；换设备时把文字粘贴到这里，再点「导入」"></textarea>
+    <div class="btns">
+      <button onclick="exportData()">导出</button>
+      <button onclick="importData()">导入</button>
+    </div>
+  </div>
+
+  <script>
+    /* ============================================================
+       数据结构
+       words = {
+         "book": [
+            { pos: "n.", zh: ["书", "书本"] },
+            { pos: "v.", zh: ["预订"] }
+         ]
+       }
+       ============================================================ */
+
+    function loadWords() {
+      let raw = {}
+      try { raw = JSON.parse(localStorage.getItem("words") || "{}") } catch (e) { raw = {} }
+
+      const out = {}
+      for (const en in raw) {
+        const v = raw[en]
+        if (typeof v === "string") {
+          out[en] = [{ pos: "", zh: [v] }]          // 旧格式自动升级
+        } else if (Array.isArray(v)) {
+          out[en] = v.map(p => ({ pos: p.pos || "", zh: p.zh || [] }))
+        }
+      }
+      return out
+    }
+
+    function saveWords() {
+      localStorage.setItem("words", JSON.stringify(words))
+    }
+
+    let words = loadWords()
+    let msgTimer = null
+
+    function showMsg(text) {
+      const el = document.getElementById("msg")
+      el.textContent = text
+      clearTimeout(msgTimer)
+      msgTimer = setTimeout(function () { el.textContent = "" }, 2600)
+    }
+
+    /* ---------- 词性下拉 ---------- */
+    const POS_OPTIONS = [
+      ["n.",   "n. 名词"],
+      ["v.",   "v. 动词"],
+      ["adj.", "adj. 形容词"],
+      ["adv.", "adv. 副词"],
+      ["prep.","prep. 介词"],
+      ["conj.","conj. 连词"],
+      ["pron.","pron. 代词"],
+      ["num.", "num. 数词"],
+      ["art.", "art. 冠词"],
+      ["phr.", "phr. 词组"],
+      ["__other", "其他…"]
+    ]
+
+    function addPosRow() {
+      const row = document.createElement("div")
+      row.className = "pos-row"
+
+      const sel = document.createElement("select")
+      sel.className = "pos"
+      let html = '<option value="">词性…</option>'
+      POS_OPTIONS.forEach(function (o) {
+        html += '<option value="' + o[0] + '">' + o[1] + '</option>'
+      })
+      sel.innerHTML = html
+
+      const other = document.createElement("input")
+      other.className = "pos-other"
+      other.placeholder = "自定义词性，如 det."
+      other.hidden = true
+
+      const zh = document.createElement("input")
+      zh.className = "zh"
+      zh.placeholder = "意思，多个用；分隔"
+
+      const del = document.createElement("button")
+      del.className = "row-del"
+      del.textContent = "×"
+      del.onclick = function () {
+        if (document.querySelectorAll(".pos-row").length <= 1) return
+        row.remove()
+      }
+
+      sel.onchange = function () {
+        const custom = sel.value === "__other"
+        other.hidden = !custom
+        if (custom) other.focus()
+      }
+
+      row.appendChild(sel)
+      row.appendChild(other)
+      row.appendChild(zh)
+      row.appendChild(del)
+      document.getElementById("posRows").appendChild(row)
+    }
+
+    /* ---------- 保存（存在则追加） ---------- */
+    function saveWord() {
+      const en = document.getElementById("en").value.trim()
+      if (!en) { showMsg("先填英文单词"); document.getElementById("en").focus(); return }
+
+      const entries = []
+      document.querySelectorAll(".pos-row").forEach(function (row) {
+        let pos = row.querySelector(".pos").value
+        if (pos === "__other") pos = row.querySelector(".pos-other").value.trim()
+
+        const zhText = row.querySelector(".zh").value.trim()
+        if (!zhText) return
+
+        const zh = zhText.split(/[；;、,，]/).map(function (s) { return s.trim() })
+                                       .filter(function (s) { return s.length > 0 })
+        entries.push({ pos: pos, zh: zh })
+      })
+
+      if (entries.length === 0) { showMsg("至少要填一个意思"); return }
+
+      let appended = false
+
+      if (words[en]) {
+        // 已存在：追加。同词性的意思合并去重，不同词性直接加一条
+        appended = true
+        entries.forEach(function (e) {
+          const same = words[en].find(function (p) { return p.pos === e.pos })
+          if (same) {
+            e.zh.forEach(function (z) {
+              if (same.zh.indexOf(z) === -1) same.zh.push(z)
+            })
+          } else {
+            words[en].push(e)
+          }
+        })
+      } else {
+        words[en] = entries
+      }
+
+      saveWords()
+      render()
+
+      // 保存后全部清空，准备录下一个词
+      document.getElementById("en").value = ""
+      document.getElementById("posRows").innerHTML = ""
+      addPosRow()
+      document.getElementById("en").focus()
+      showMsg(appended ? "已追加到 " + en : "已添加 " + en)
+    }
+
+    /* ---------- 渲染列表 ---------- */
+    function render() {
+      const ul = document.getElementById("list")
+      ul.innerHTML = ""
+
+      const keys = Object.keys(words).sort()
+      if (keys.length === 0) {
+        ul.innerHTML = '<li class="empty">还没有单词，上面加一个试试</li>'
+      }
+
+      let meaningCount = 0
+
+      keys.forEach(function (en) {
+        const li = document.createElement("li")
+
+        const head = document.createElement("div")
+        head.className = "word-line"
+
+        const w = document.createElement("span")
+        w.className = "word"
+        w.textContent = en
+        head.appendChild(w)
+
+        const del = document.createElement("button")
+        del.className = "danger"
+        del.textContent = "删"
+        del.onclick = function () {
+          if (!confirm('删除 "' + en + '"？')) return
+          delete words[en]
+          saveWords()
+          render()
+        }
+        head.appendChild(del)
+        li.appendChild(head)
+
+        words[en].forEach(function (p) {
+          const line = document.createElement("div")
+          line.className = "pos-line"
+
+          if (p.pos) {
+            const tag = document.createElement("span")
+            tag.className = "pos-tag"
+            tag.textContent = p.pos
+            line.appendChild(tag)
+          }
+
+          line.appendChild(document.createTextNode(p.zh.join("；")))
+          li.appendChild(line)
+          meaningCount += p.zh.length
+        })
+
+        ul.appendChild(li)
+      })
+
+      document.getElementById("count").textContent =
+        "共 " + keys.length + " 个词 · " + meaningCount + " 个义项"
+    }
+
+    /* ---------- 导出 / 导入 ---------- */
+    function exportData() {
+      const box = document.getElementById("dataBox")
+      box.value = JSON.stringify(words, null, 2)
+      box.focus()
+      box.select()
+      showMsg("已生成，长按全选复制")
+    }
+
+    function importData() {
+      const text = document.getElementById("dataBox").value.trim()
+      if (!text) { showMsg("先把文字粘贴到框里"); return }
+
+      let data
+      try {
+        data = JSON.parse(text)
+      } catch (e) {
+        showMsg("格式不对，检查是不是复制完整了")
+        return
+      }
+
+      let added = 0
+      for (const en in data) {
+        const v = data[en]
+        const incoming = (typeof v === "string")
+          ? [{ pos: "", zh: [v] }]
+          : (Array.isArray(v) ? v.map(function (p) {
+              return { pos: p.pos || "", zh: p.zh || [] }
+            }) : [])
+        if (incoming.length === 0) continue
+
+        if (!words[en]) { words[en] = incoming; added++ ; continue }
+
+        // 已存在：合并，绝不覆盖已有内容
+        incoming.forEach(function (e) {
+          const same = words[en].find(function (p) { return p.pos === e.pos })
+          if (same) {
+            e.zh.forEach(function (z) {
+              if (same.zh.indexOf(z) === -1) same.zh.push(z)
+            })
+          } else {
+            words[en].push(e)
+          }
+        })
+        added++
+      }
+
+      saveWords()
+      render()
+      document.getElementById("dataBox").value = ""
+      showMsg("已导入 " + added + " 个词")
+    }
+
+    /* ---------- 版本号 ---------- */
+    const VERSION = "v5 · 2026-11-29"
+    document.getElementById("ver").textContent = VERSION
+
+    /* ---------- 启动 ---------- */
+    render()
+    addPosRow()
+    document.getElementById("en").focus()
+  </script>
+
+</body>
+</html>
